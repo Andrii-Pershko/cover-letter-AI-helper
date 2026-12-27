@@ -10,6 +10,8 @@ alwaysApply: true
 1. **Match** — `generateObject` + `analysisSchema`
 2. **Cover letter** — лише якщо `(matchMin + matchMax) / 2 >= profile.clMatchThreshold`; `generateObject` + `coverLetterSchema`, лист збирається в коді. У промпт передати `clCharLimit` як ліміт символів тіла листа.
 
+Авто-пошук (`source: "auto"`) викликає той самий `runAnalysis`, але поріг генерації листа = `profile.autoSearchMinMatch` (типово 60%), тобто кожна рекомендована вакансія з `/vacancies` вже має готовий лист. `jobUrl` передається в `Analysis`, щоб працювала ручна позначка «Подався».
+
 Модель: `process.env.GEMINI_MODEL` або `gemini-2.5-flash`. Ключ: `GOOGLE_GENERATIVE_AI_API_KEY`.
 
 ## Джерела правди (у цьому порядку)

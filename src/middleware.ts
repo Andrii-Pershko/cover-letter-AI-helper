@@ -12,6 +12,12 @@ function getSecret() {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Внутрішні API для серверного worker'а захищені власним Bearer-токеном.
+  if (pathname.startsWith("/api/internal/")) {
+    return NextResponse.next();
+  }
+
   const isPublic = PUBLIC_PATHS.has(pathname);
   const token = request.cookies.get(AUTH_COOKIE)?.value;
   const secret = getSecret();

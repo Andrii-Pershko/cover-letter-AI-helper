@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   BarChart3,
+  Briefcase,
   Columns3,
   FileSearch,
   Layers,
@@ -27,6 +28,7 @@ import {
 
 const nav = [
   { href: "/", label: "Аналіз", icon: FileSearch },
+  { href: "/vacancies", label: "Пошук вакансій", icon: Briefcase },
   { href: "/monitoring", label: "Моніторинг", icon: Columns3 },
   { href: "/stats", label: "Статистика", icon: BarChart3 },
   { href: "/profile", label: "Профіль", icon: UserRound },

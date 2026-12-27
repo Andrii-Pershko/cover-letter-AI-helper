@@ -24,9 +24,16 @@ type ProfilePayload = Profile & {
 const MATCH_TIMEOUT_MS = 90_000;
 const COVER_LETTER_TIMEOUT_MS = 45_000;
 
+export type RunAnalysisOptions = {
+  source?: string;
+  jobUrl?: string | null;
+  coverLetterThreshold?: number;
+};
+
 export async function runAnalysis(
   profile: ProfilePayload,
   jobText: string,
+  options: RunAnalysisOptions = {},
 ) {
   console.info("[ai]", { step: "start", model: getModelId() });
 
@@ -43,7 +50,10 @@ export async function runAnalysis(
   let coverLetter: string | null = null;
   let usedProjectTitle: string | null = null;
 
-  if (shouldWriteCoverLetter(matchMin, matchMax, profile.clMatchThreshold)) {
+  const coverLetterThreshold =
+    options.coverLetterThreshold ?? profile.clMatchThreshold;
+
+  if (shouldWriteCoverLetter(matchMin, matchMax, coverLetterThreshold)) {
     const letter = await generateJson("cover-letter", coverLetterSchema, {
       system: COVER_LETTER_SYSTEM,
       prompt: buildCoverLetterPrompt(profile, jobText, {
@@ -73,8 +83,9 @@ export async function runAnalysis(
       companyName: analysis.companyName,
       jobTitle: analysis.jobTitle,
       jobLevel: analysis.jobLevel,
-      jobUrl: null,
+      jobUrl: options.jobUrl ?? null,
       jobText,
+      source: options.source ?? "analysis",
       matchMin,
       matchMax,
       recommendation: analysis.recommendation,

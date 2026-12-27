@@ -17,33 +17,43 @@ model User {
 }
 
 model Profile {
-  id               String   @id @default(cuid())
-  userId           String?  @unique
-  user             User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt        DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  fullName        String   @default("")
-  headline        String   @default("")
-  yearsExperience Float?
-  englishLevel    String   @default("")
-  location        String   @default("")
-  workFormat      String   @default("")
-  targetLevel     String   @default("")
-  clLanguage      String   @default("uk")
-  linkedin        String   @default("")
-  email           String   @default("")
-  telegram        String   @default("")
-  cvFileName      String?
-  cvMimeType      String?
-  cvText          String?  @db.Text
-  coreStack       String   @default("") @db.Text
-  avoidInCl       String?  @db.Text
-  extraNotes      String?  @db.Text
-  clMatchThreshold Int     @default(80)
-  clCharLimit     Int      @default(1500)
-  projects        Project[]
-  exampleLetters  ExampleCoverLetter[]
-  analyses        Analysis[]
+  id                           String               @id @default(cuid())
+  userId                       String?              @unique
+  user                         User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt                    DateTime             @default(now())
+  updatedAt                    DateTime             @updatedAt
+  fullName                     String               @default("")
+  headline                     String               @default("")
+  yearsExperience              Float?
+  englishLevel                 String               @default("")
+  location                     String               @default("")
+  workFormat                   String               @default("")
+  targetLevel                  String               @default("")
+  clLanguage                   String               @default("uk")
+  linkedin                     String               @default("")
+  email                        String               @default("")
+  telegram                     String               @default("")
+  cvFileName                   String?
+  cvMimeType                   String?
+  cvText                       String?              @db.Text
+  coreStack                    String               @default("") @db.Text
+  avoidInCl                    String?              @db.Text
+  extraNotes                   String?              @db.Text
+  clMatchThreshold             Int                  @default(80)
+  clCharLimit                  Int                  @default(1500)
+  autoSearchEnabled            Boolean              @default(false)
+  autoSearchKeywords           String               @default("") @db.Text
+  autoSearchLocation           String               @default("")
+  autoSearchMinMatch           Int                  @default(60)
+  autoSearchDailyLimit         Int                  @default(20)
+  autoSearchDailyAnalysesLimit Int                  @default(60)
+  autoSearchLastRunAt          DateTime?
+  autoSearchLastStatus         String?
+  projects                     Project[]
+  exampleLetters               ExampleCoverLetter[]
+  analyses                     Analysis[]
+  jobLeads                     JobLead[]
+  searchRuns                   SearchRun[]
 }
 
 model Project {
@@ -81,30 +91,31 @@ model ExampleCoverLetter {
 }
 
 model Analysis {
-  id               String                 @id @default(cuid())
-  profileId        String
-  profile          Profile                @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  createdAt         DateTime               @default(now())
+  id                String                @id @default(cuid())
+  profileId         String
+  profile           Profile               @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  createdAt         DateTime              @default(now())
   companyName       String?
   jobTitle          String?
   jobLevel          String?
   jobUrl            String?
-  jobText           String                 @db.Text
+  jobText           String                @db.Text
   matchMin          Int
   matchMax          Int
   recommendation    String
   gaps              String[]
-  coverLetter       String?                @db.Text
+  coverLetter       String?               @db.Text
   usedProjectTitle  String?
   appliedAt         DateTime?
   pipelineStatus    PipelineStatus?
   pipelineUpdatedAt DateTime?
-  source            String                 @default("analysis")
+  source            String                @default("analysis")
   archivedAt        DateTime?
   flowAt            DateTime?
   rejectedAt        DateTime?
   offerAt           DateTime?
-  requirements     AnalysisRequirement[]
+  requirements      AnalysisRequirement[]
+  jobLead           JobLead?
 
   @@index([profileId])
   @@index([profileId, createdAt])
@@ -126,6 +137,46 @@ model AnalysisRequirement {
   sortOrder     Int      @default(0)
 
   @@index([analysisId])
+}
+
+model JobLead {
+  id         String    @id @default(cuid())
+  profileId  String
+  profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  source     String    @default("linkedin")
+  externalId String
+  url        String
+  title      String
+  company    String    @default("")
+  location   String    @default("")
+  jobText    String    @db.Text
+  status     String    @default("pending")
+  matchAvg   Int?
+  error      String?   @db.Text
+  analysisId String?   @unique
+  analysis   Analysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  createdAt  DateTime  @default(now())
+  analyzedAt DateTime?
+
+  @@unique([profileId, source, externalId])
+  @@index([profileId, status, createdAt])
+  @@index([profileId, analyzedAt])
+}
+
+model SearchRun {
+  id          String   @id @default(cuid())
+  profileId   String
+  profile     Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  source      String   @default("linkedin")
+  status      String
+  message     String?  @db.Text
+  found       Int      @default(0)
+  analyzed    Int      @default(0)
+  recommended Int      @default(0)
+  startedAt   DateTime
+  finishedAt  DateTime @default(now())
+
+  @@index([profileId, startedAt])
 }
 
 enum PipelineStatus {

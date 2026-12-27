@@ -34,3 +34,26 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  linkedin-worker:
+    image: ghcr.io/andrii-pershko/cover-letter-ai-helper:linkedin-worker-latest
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      INTERNAL_APP_URL: http://app:3401
+      DISPLAY: ":99"
+      LINKEDIN_PROFILE_DIR: /data/profile
+    volumes:
+      - linkedin_profile:/data/profile
+    # noVNC слухає лише localhost сервера: доступ через SSH-тунель.
+    ports:
+      - "127.0.0.1:${NOVNC_PORT:-6080}:6080"
+    shm_size: "1gb"
+    depends_on:
+      app:
+        condition: service_started
+
+volumes:
+  linkedin_profile:

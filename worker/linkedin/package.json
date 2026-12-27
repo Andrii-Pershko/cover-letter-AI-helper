@@ -1,0 +1,12 @@
+{
+  "name": "aicl-linkedin-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "patchright": "1.66.1"
+  }
+}

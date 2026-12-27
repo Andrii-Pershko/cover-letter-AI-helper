@@ -22,5 +22,28 @@ services:
       db:
         condition: service_healthy
 
+  # Автопошук LinkedIn. Важкий образ із Chromium + noVNC, тому не стартує за
+  # замовчуванням; локально: docker compose --profile linkedin up -d linkedin-worker
+  linkedin-worker:
+    profiles: ["linkedin"]
+    build:
+      context: ./worker/linkedin
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      INTERNAL_APP_URL: http://app:3401
+      DISPLAY: ":99"
+      LINKEDIN_PROFILE_DIR: /data/profile
+    volumes:
+      - linkedin_profile:/data/profile
+    ports:
+      - "127.0.0.1:${NOVNC_PORT:-6080}:6080"
+    shm_size: "1gb"
+    depends_on:
+      app:
+        condition: service_started
+
 volumes:
   app_node_modules:
+  linkedin_profile:
