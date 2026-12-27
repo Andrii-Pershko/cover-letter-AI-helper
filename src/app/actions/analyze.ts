@@ -1,5 +1,6 @@
 "use server";
 
+import { APICallError } from "ai";
 import { revalidatePath } from "next/cache";
 import { runAnalysis } from "@/lib/ai/analyze";
 import { parseClCharLimit, parseClMatchThreshold } from "@/lib/cl-settings";
@@ -58,6 +59,15 @@ export async function analyzeJob(
       return {
         error:
           "Модель не встигла відповісти. Спробуй ще раз — якщо повторюється, в логах app буде крок match або cover-letter.",
+      };
+    }
+    if (
+      APICallError.isInstance(error) &&
+      (error.statusCode === 503 || error.statusCode === 429)
+    ) {
+      return {
+        error:
+          "Gemini зараз перевантажений і не відповідає. Це тимчасово — спробуй ще раз за хвилину-дві.",
       };
     }
     const message =

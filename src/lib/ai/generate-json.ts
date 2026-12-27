@@ -105,7 +105,7 @@ export async function generateJson<S extends z.ZodType>(
       temperature,
       reasoning: "minimal",
       maxOutputTokens,
-      maxRetries: 0,
+      maxRetries: 2,
       abortSignal: AbortSignal.timeout(timeoutMs),
       providerOptions: getGoogleProviderOptions(),
     });
