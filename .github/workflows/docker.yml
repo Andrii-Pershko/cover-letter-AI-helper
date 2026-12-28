@@ -51,12 +51,14 @@ jobs:
           cache-from: type=gha,scope=linkedin-worker
           cache-to: type=gha,mode=max,scope=linkedin-worker
 
+  
   deploy:
     needs: docker
     runs-on: ubuntu-latest
     concurrency:
       group: production-deploy
       cancel-in-progress: false
+
     steps:
       - name: Pull + restart on VPS
         uses: appleboy/ssh-action@v1
@@ -69,28 +71,82 @@ jobs:
             set -e
             cd /home/cover-letter-AI-helper
 
+            echo "===== UPDATE SOURCE ====="
             git pull --ff-only
 
+            echo "===== PULL IMAGES ====="
             pulled=0
             for i in 1 2 3; do
               if docker compose pull; then
                 pulled=1
                 break
               fi
-              echo "docker compose pull failed (attempt $i/3), retrying..."
+              echo "Pull failed (attempt $i/3)"
               sleep 10
             done
+
             if [ "$pulled" -ne 1 ]; then
-              echo "docker compose pull failed after 3 attempts" >&2
+              echo "Image pull failed" >&2
               exit 1
             fi
 
+            echo "===== START DATABASE ====="
+            docker compose up -d db
+
+            echo "===== WAIT FOR DATABASE HEALTH ====="
+            db_ready=0
+
+            for i in $(seq 1 60); do
+              status=$(docker inspect \
+                --format '{{.State.Health.Status}}' \
+                cover-letter-ai-helper-db-1 2>/dev/null || echo "missing")
+
+              echo "Database status: $status ($i/60)"
+
+              if [ "$status" = "healthy" ]; then
+                db_ready=1
+                break
+              fi
+
+              if [ "$status" = "unhealthy" ]; then
+                echo "Database became unhealthy"
+                break
+              fi
+
+              sleep 3
+            done
+
+            if [ "$db_ready" -ne 1 ]; then
+              echo "Database failed healthcheck" >&2
+              docker compose ps -a
+              docker compose logs --tail=100 db
+              df -h /
+              exit 1
+            fi
+
+            echo "===== RUN MIGRATIONS AND START APP ====="
             docker compose up -d --force-recreate migrate app linkedin-worker
 
-            for i in $(seq 1 15); do
-              curl -sf http://localhost:3401/login > /dev/null && exit 0
+            echo "===== WAIT FOR APP ====="
+            app_ready=0
+
+            for i in $(seq 1 30); do
+              if curl -sf http://localhost:3401/login > /dev/null; then
+                app_ready=1
+                break
+              fi
               sleep 2
             done
-            echo "App did not respond on :3401 after deploy" >&2
-            docker compose logs --tail 100 app
-            exit 1
+
+            if [ "$app_ready" -ne 1 ]; then
+              echo "App did not respond" >&2
+              docker compose ps -a
+              docker compose logs --tail=100 migrate
+              docker compose logs --tail=100 app
+              docker compose logs --tail=100 linkedin-worker
+              exit 1
+            fi
+
+            echo "===== DEPLOY SUCCESS ====="
+            docker compose ps
+            df -h /
