@@ -250,8 +250,8 @@ async function sleepUntilNextCheck(startedAt) {
   await sleep(waitMs);
 }
 
-async function collectJobIds(page) {
-  const ids = new Set();
+async function collectJobCards(page) {
+  const byId = new Map();
 
   for (let step = 0; step < 6; step += 1) {
     // 2026 React-пошук LinkedIn: картки це
@@ -260,7 +260,8 @@ async function collectJobIds(page) {
     // Старі селектори лишаємо як fallback.
     const found = await page
       .evaluate(() => {
-        const out = [];
+        const ids = [];
+        const meta = {};
         const patterns = [
           /job-card-component-ref-(\d{6,})/,
           /urn:li:jobPosting:(\d{6,})/,
@@ -269,22 +270,52 @@ async function collectJobIds(page) {
           /^\s*(\d{5,})\s*$/,
         ];
         const add = (value) => {
-          if (!value) return;
+          if (!value) return null;
           const text = String(value);
           for (const pattern of patterns) {
             const match = text.match(pattern);
             if (match) {
-              out.push(match[1]);
-              return;
+              ids.push(match[1]);
+              return match[1];
             }
           }
+          return null;
         };
 
         document
           .querySelectorAll(
             "[componentkey^='job-card-component-ref-']",
           )
-          .forEach((element) => add(element.getAttribute("componentkey")));
+          .forEach((element) => {
+            const id = add(element.getAttribute("componentkey"));
+            if (!id) return;
+
+            // У нових карток немає стабільних класів: текстовий вміст —
+            // title / company / location. Картка рендериться двічі (вкладені
+            // div), тому беремо варіант із найбільшою кількістю рядків.
+            const lines = String(element.innerText || "")
+              .split(/\n+/)
+              .map((line) => line.trim())
+              .filter(
+                (line) =>
+                  line &&
+                  line !== "·" &&
+                  !/^(Selected|Seleccionado|Выбрано), /i.test(line),
+              );
+            const dedup = lines.filter(
+              (line, index) => index === 0 || line !== lines[index - 1],
+            );
+            if (dedup.length === 0) return;
+            const previous = meta[id];
+            if (!previous || previous.lines < dedup.length) {
+              meta[id] = {
+                lines: dedup.length,
+                title: dedup[0] || "",
+                company: dedup[1] || "",
+                location: dedup[2] || "",
+              };
+            }
+          });
         document
           .querySelectorAll(
             "li[data-occludable-job-id], [data-job-id], [data-entity-urn^='urn:li:jobPosting:']",
@@ -298,11 +329,25 @@ async function collectJobIds(page) {
           .querySelectorAll("a[href*='/jobs/view/']")
           .forEach((anchor) => add(anchor.getAttribute("href")));
 
-        return out;
+        return { ids, meta };
       })
-      .catch(() => []);
+      .catch(() => ({ ids: [], meta: {} }));
 
-    for (const id of found) ids.add(id);
+    for (const id of found.ids || []) {
+      const card = byId.get(id) || {
+        id,
+        title: "",
+        company: "",
+        location: "",
+      };
+      const extra = found.meta?.[id];
+      if (extra) {
+        if (!card.title && extra.title) card.title = extra.title;
+        if (!card.company && extra.company) card.company = extra.company;
+        if (!card.location && extra.location) card.location = extra.location;
+      }
+      byId.set(id, card);
+    }
 
     if (step === 5) break;
 
@@ -341,7 +386,7 @@ async function collectJobIds(page) {
     await sleep(randomBetween(900, 1300));
   }
 
-  return [...ids];
+  return [...byId.values()];
 }
 
 async function firstText(page, selectors) {
@@ -384,6 +429,67 @@ async function clickSeeMore(page) {
   }
 }
 
+// 2026 React-розмітка: секція "About the job" більше не має прив'язки до job id.
+// Опис лежить у [data-testid="expandable-text-box"] у колонці вакансії
+// (поза компонентами JobDetails), часто з кнопкою «… more». Читаємо текст
+// структурно і не залежимо від мови інтерфейсу.
+async function readReactDescription(page, shouldClick) {
+  try {
+    return await page.evaluate((click) => {
+      const boxes = Array.from(
+        document.querySelectorAll('[data-testid="expandable-text-box"]'),
+      );
+      let target = null;
+      let fallback = null;
+
+      for (const box of boxes) {
+        // Блоки "About the company" теж мають expandable-text-box,
+        // але вони всередині id-компонентів JobDetails — пропускаємо.
+        if (box.closest('[componentkey^="JobDetails"]')) continue;
+
+        const text = (box.innerText || box.textContent || "").trim();
+        if (!text || text.length < 20) continue;
+
+        const column =
+          box.closest('[data-testid="lazy-column"]') || document.body;
+        let section = box.parentElement;
+        while (
+          section &&
+          section !== column &&
+          !section.querySelector("h2")
+        ) {
+          section = section.parentElement;
+        }
+
+        if (section && section !== column) {
+          target = box;
+          break;
+        }
+
+        if (!fallback && text.length > 150) fallback = box;
+      }
+
+      target = target || fallback;
+      if (!target) return "";
+
+      if (click) {
+        const button = target.querySelector("button");
+        if (button) {
+          try {
+            button.click();
+          } catch {
+            // кнопка може бути декоративною
+          }
+        }
+      }
+
+      return (target.innerText || target.textContent || "").trim();
+    }, shouldClick);
+  } catch {
+    return "";
+  }
+}
+
 async function humanScroll(page) {
   try {
     await page.mouse.move(
@@ -411,7 +517,8 @@ async function saveDebugDump(page, id) {
   }
 }
 
-async function openJob(page, id) {
+async function openJob(page, card) {
+  const id = card.id;
   const url = `https://www.linkedin.com/jobs/view/${id}/`;
   let response;
   try {
@@ -433,7 +540,7 @@ async function openJob(page, id) {
 
   await page
     .waitForSelector(
-      "#job-details, [componentkey^='JobDetails_AboutTheJob_'], .jobs-description-content__text, .jobs-description__content, .show-more-less-html__markup, .jobs-box__html-content, .jobs-details__main-content, article",
+      "#job-details, [data-testid='expandable-text-box'], .jobs-description-content__text, .jobs-description__content, .show-more-less-html__markup, .jobs-box__html-content, .jobs-details__main-content",
       { timeout: 25000 },
     )
     .catch(() => {});
@@ -462,7 +569,6 @@ async function openJob(page, id) {
   ]);
   let description = await firstText(page, [
     "#job-details",
-    "[componentkey^='JobDetails_AboutTheJob_']",
     ".jobs-description-content__text",
     ".jobs-description__content",
     ".jobs-description",
@@ -470,19 +576,37 @@ async function openJob(page, id) {
     ".show-more-less-html__markup",
     ".jobs-box__html-content",
     "[data-test-id='job-description']",
-    "article",
   ]);
   description = cleanJobText(description);
 
-  const cleanTitle = oneLine(title);
-  const cleanCompany = oneLine(company);
-  const cleanLocation = oneLine(location);
+  if (description.length < 80) {
+    let reactDescription = "";
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const probe = await readReactDescription(page, true);
+      if (probe) {
+        await sleep(900);
+        const expanded = await readReactDescription(page, false);
+        if (expanded.length >= 80) {
+          reactDescription = expanded;
+          break;
+        }
+      }
+      await sleep(attempt === 0 ? 600 : 1400);
+    }
+    if (reactDescription) {
+      description = cleanJobText(reactDescription);
+    }
+  }
+
+  const cleanTitle = oneLine(title) || oneLine(card.title);
+  const cleanCompany = oneLine(company) || oneLine(card.company);
+  const cleanLocation = oneLine(location) || oneLine(card.location);
 
   if (!cleanTitle || description.length < 80) {
     await saveDebugDump(page, id);
     return {
       ok: false,
-      reason: `не вдалося витягти заголовок/опис (title="${cleanTitle.slice(0, 60)}", text=${description.length})`,
+      reason: `не вдалося витягти заголовок/опис (title="${cleanTitle.slice(0, 60)}", text=${description.length}, url=${page.url().slice(0, 140)})`,
     };
   }
 
@@ -538,8 +662,8 @@ async function runSearchCycle(context, page, config, stats) {
     )
     .catch(() => {});
 
-  const ids = await collectJobIds(page);
-  if (ids.length === 0) {
+  const cards = await collectJobCards(page);
+  if (cards.length === 0) {
     if (isAuthUrl(page.url())) {
       return {
         status: "auth_required",
@@ -555,8 +679,8 @@ async function runSearchCycle(context, page, config, stats) {
   }
 
   const seen = new Set(config.seenIds || []);
-  const unseen = ids
-    .filter((id) => !seen.has(id))
+  const unseen = cards
+    .filter((card) => !seen.has(card.id))
     .slice(0, MAX_JOBS_PER_CHECK);
   stats.found = unseen.length;
 
@@ -565,10 +689,11 @@ async function runSearchCycle(context, page, config, stats) {
   }
 
   log(
-    `знайдено ${ids.length} карток, ${unseen.length} нових — починаю аналіз`,
+    `знайдено ${cards.length} карток, ${unseen.length} нових — починаю аналіз`,
   );
 
   let parseErrors = 0;
+  let lastParseReason = "";
 
   for (let index = 0; index < unseen.length; index += 1) {
     if (config.recommendedToday + stats.recommended >= config.dailyLimit) {
@@ -587,10 +712,13 @@ async function runSearchCycle(context, page, config, stats) {
       };
     }
 
-    const id = unseen[index];
-    log(`вакансія ${id} (${index + 1}/${unseen.length})`);
+    const card = unseen[index];
+    const id = card.id;
+    log(
+      `вакансія ${id} (${index + 1}/${unseen.length})${card.title ? ` — ${card.title}` : ""}`,
+    );
 
-    const job = await openJob(page, id);
+    const job = await openJob(page, card);
     if (job.authRequired) {
       return {
         status: "auth_required",
@@ -606,12 +734,12 @@ async function runSearchCycle(context, page, config, stats) {
         };
       }
       parseErrors += 1;
+      lastParseReason = job.reason;
       log(`не вдалося розібрати ${id}: ${job.reason}`);
       if (parseErrors >= 3) {
         return {
           status: "error",
-          message:
-            "Не вдалося розібрати 3 вакансії підряд. Ймовірно, змінилася розмітка LinkedIn — потрібне оновлення селекторів.",
+          message: `Не вдалося розібрати 3 вакансії підряд. Остання причина: ${lastParseReason}`,
         };
       }
       await sleep(randomBetween(4000, 8000));
@@ -662,7 +790,11 @@ async function runSearchCycle(context, page, config, stats) {
 
   return {
     status: "ok",
-    message: `Нових: ${unseen.length}, проаналізовано: ${stats.analyzed}, рекомендовано: ${stats.recommended}.`,
+    message: `Нових: ${unseen.length}, проаналізовано: ${stats.analyzed}, рекомендовано: ${stats.recommended}.${
+      parseErrors > 0
+        ? ` Не вдалося розібрати: ${parseErrors}. Остання причина: ${lastParseReason}`
+        : ""
+    }`,
   };
 }
 
