@@ -250,40 +250,95 @@ async function sleepUntilNextCheck(startedAt) {
   await sleep(waitMs);
 }
 
-function extractJobId(href) {
-  const match = String(href).match(/\/jobs\/view\/([^/?#]+)/);
-  if (!match) return null;
-  const numeric = match[1].match(/(\d{6,})$/);
-  return numeric ? numeric[1] : null;
-}
-
 async function collectJobIds(page) {
   const ids = new Set();
 
-  for (let step = 0; step < 5; step += 1) {
-    const hrefs = await page
-      .$$eval("a[href*='/jobs/view/']", (anchors) =>
-        anchors.map((anchor) => anchor.getAttribute("href") || ""),
-      )
+  for (let step = 0; step < 6; step += 1) {
+    // 2026 React-пошук LinkedIn: картки це
+    //   div[componentkey="job-card-component-ref-<jobId>"]
+    // без data-occludable-job-id і без <a href="/jobs/view/...">.
+    // Старі селектори лишаємо як fallback.
+    const found = await page
+      .evaluate(() => {
+        const out = [];
+        const patterns = [
+          /job-card-component-ref-(\d{6,})/,
+          /urn:li:jobPosting:(\d{6,})/,
+          /[?&]currentJobId=(\d{6,})/,
+          /\/jobs\/view\/(?:[^/?#]*-)?(\d{6,})(?:[/?#]|$)/,
+          /^\s*(\d{5,})\s*$/,
+        ];
+        const add = (value) => {
+          if (!value) return;
+          const text = String(value);
+          for (const pattern of patterns) {
+            const match = text.match(pattern);
+            if (match) {
+              out.push(match[1]);
+              return;
+            }
+          }
+        };
+
+        document
+          .querySelectorAll(
+            "[componentkey^='job-card-component-ref-']",
+          )
+          .forEach((element) => add(element.getAttribute("componentkey")));
+        document
+          .querySelectorAll(
+            "li[data-occludable-job-id], [data-job-id], [data-entity-urn^='urn:li:jobPosting:']",
+          )
+          .forEach((element) => {
+            add(element.getAttribute("data-occludable-job-id"));
+            add(element.getAttribute("data-job-id"));
+            add(element.getAttribute("data-entity-urn"));
+          });
+        document
+          .querySelectorAll("a[href*='/jobs/view/']")
+          .forEach((anchor) => add(anchor.getAttribute("href")));
+
+        return out;
+      })
       .catch(() => []);
 
-    for (const href of hrefs) {
-      const id = extractJobId(href);
-      if (id) ids.add(id);
-    }
+    for (const id of found) ids.add(id);
 
-    if (step === 4) break;
+    if (step === 5) break;
 
+    // Список результатів ліниво довантажується у ВЛАСНОМУ скрол-контейнері
+    // (перший предок картки з overflow-y: auto/scroll). window.scrollBy не
+    // підвантажує нові картки.
     await page
       .evaluate(() => {
-        const container = document.querySelector(
-          ".jobs-search-results-list, .scaffold-layout__list, [class*='jobs-search-results-list']",
+        const card = document.querySelector(
+          "main div[componentkey^='job-card-component-ref-'], main .job-card-container, li[data-occludable-job-id], [data-job-id], [data-entity-urn^='urn:li:jobPosting:']",
         );
-        if (container) container.scrollBy(0, 1400);
-        else window.scrollBy(0, 1400);
+        let container = card;
+        while (container && container !== document.body) {
+          const style = window.getComputedStyle(container);
+          if (
+            container.scrollHeight > container.clientHeight + 50 &&
+            /(auto|scroll)/.test(style.overflowY)
+          ) {
+            container.scrollTop = container.scrollHeight;
+            return true;
+          }
+          container = container.parentElement;
+        }
+
+        const known = document.querySelector(
+          "main .jobs-search-results-list, main [class*='jobs-search-results-list'], main [componentkey='SearchResultsMainContent'], main#workspace",
+        );
+        if (known) {
+          known.scrollTop = known.scrollHeight;
+          return true;
+        }
+        window.scrollTo(0, document.body.scrollHeight);
+        return false;
       })
       .catch(() => {});
-    await sleep(randomBetween(1500, 2600));
+    await sleep(randomBetween(900, 1300));
   }
 
   return [...ids];
@@ -378,7 +433,7 @@ async function openJob(page, id) {
 
   await page
     .waitForSelector(
-      "#job-details, .jobs-description-content__text, .jobs-description__content, .show-more-less-html__markup, .jobs-box__html-content, article",
+      "#job-details, [componentkey^='JobDetails_AboutTheJob_'], .jobs-description-content__text, .jobs-description__content, .show-more-less-html__markup, .jobs-box__html-content, .jobs-details__main-content, article",
       { timeout: 25000 },
     )
     .catch(() => {});
@@ -407,8 +462,11 @@ async function openJob(page, id) {
   ]);
   let description = await firstText(page, [
     "#job-details",
+    "[componentkey^='JobDetails_AboutTheJob_']",
     ".jobs-description-content__text",
     ".jobs-description__content",
+    ".jobs-description",
+    ".jobs-details__main-content",
     ".show-more-less-html__markup",
     ".jobs-box__html-content",
     "[data-test-id='job-description']",
@@ -474,9 +532,10 @@ async function runSearchCycle(context, page, config, stats) {
   }
 
   await page
-    .waitForSelector("a[href*='/jobs/view/'], li[data-occludable-job-id]", {
-      timeout: 45000,
-    })
+    .waitForSelector(
+      "div[componentkey^='job-card-component-ref-'], a[href*='/jobs/view/'], li[data-occludable-job-id], [data-job-id], [data-entity-urn^='urn:li:jobPosting:']",
+      { timeout: 45000 },
+    )
     .catch(() => {});
 
   const ids = await collectJobIds(page);
@@ -487,10 +546,11 @@ async function runSearchCycle(context, page, config, stats) {
         message: "LinkedIn вимагає входу або перевірки.",
       };
     }
+    await saveDebugDump(page, "search");
     return {
       status: "error",
       message:
-        "Не знайдено карток вакансій у пошуку LinkedIn. Можливо, змінилася розмітка або фільтри дають нуль результатів.",
+        "Не знайдено карток вакансій у пошуку LinkedIn. Можливо, змінилася розмітка або фільтри дають нуль результатів. Дамп сторінки: /tmp/last-failed-job-search.html",
     };
   }
 
