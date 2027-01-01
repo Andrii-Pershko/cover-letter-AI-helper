@@ -10,6 +10,9 @@ import {
   buildLinkedinSearchUrl,
   deriveSearchKeywords,
   deriveSearchLocation,
+  parseEnabledSources,
+  type AutoSearchRunStatus,
+  type AutoSearchSource,
 } from "@/lib/auto-search";
 import { prisma } from "@/lib/db";
 import { getSetupStatus } from "@/lib/setup";
@@ -88,6 +91,7 @@ export async function getAutoSearchQuota(
 export type AutoSearchWorkerConfig = {
   source: string;
   enabled: boolean;
+  sources: AutoSearchSource[];
   ready: boolean;
   missing: string[];
   searchUrl: string;
@@ -123,6 +127,7 @@ export async function getAutoSearchWorkerConfig(
   return {
     source: AUTO_SEARCH_SOURCE,
     enabled: profile.autoSearchEnabled,
+    sources: parseEnabledSources(profile.autoSearchSources),
     ready: setup.ready,
     missing: setup.missing.map((item) => item.label),
     searchUrl: buildLinkedinSearchUrl(profile),
@@ -142,6 +147,45 @@ export async function getAutoSearchWorkerConfig(
         }
       : null,
   };
+}
+
+export type RecordSearchRunInput = {
+  profileId: string;
+  source: AutoSearchSource;
+  status: AutoSearchRunStatus;
+  message?: string | null;
+  found?: number;
+  analyzed?: number;
+  recommended?: number;
+  startedAt: Date;
+  finishedAt?: Date;
+};
+
+export async function recordSearchRun(input: RecordSearchRunInput) {
+  const finishedAt = input.finishedAt ?? new Date();
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.searchRun.create({
+      data: {
+        profileId: input.profileId,
+        source: input.source,
+        status: input.status,
+        message: input.message || null,
+        found: input.found ?? 0,
+        analyzed: input.analyzed ?? 0,
+        recommended: input.recommended ?? 0,
+        startedAt: input.startedAt,
+        finishedAt,
+      },
+    });
+    await tx.profile.update({
+      where: { id: input.profileId },
+      data: {
+        autoSearchLastRunAt: finishedAt,
+        autoSearchLastStatus: input.status,
+      },
+    });
+    return row;
+  });
 }
 
 export function isSearchWorkerStale(

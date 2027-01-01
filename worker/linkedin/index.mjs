@@ -30,6 +30,19 @@ const JOB_PAUSE_MAX_MS = Math.max(
   JOB_PAUSE_MIN_MS,
   positiveNumber(process.env.LINKEDIN_JOB_PAUSE_MAX_SECONDS, 90) * 1000,
 );
+const DOU_INTERVAL_MINUTES = positiveNumber(
+  process.env.DOU_CHECK_INTERVAL_MINUTES,
+  60,
+);
+const DOU_INITIAL_DELAY_SECONDS = positiveNumber(
+  process.env.DOU_INITIAL_DELAY_SECONDS,
+  45,
+  0,
+);
+const DOU_FEED_URL = "https://jobs.dou.ua/vacancies/feeds/?descr=1";
+
+let activeBrowserContext = null;
+let douLoopStarted = false;
 
 if (!TOKEN || TOKEN.startsWith("change-me")) {
   console.error("[worker] INTERNAL_API_TOKEN не задано");
@@ -813,8 +826,14 @@ async function runSession(context) {
       continue;
     }
 
-    if (!config.enabled) {
-      log("автопошук вимкнено в налаштуваннях; перевірю знову через 10 хв");
+    const linkedinEnabled =
+      !Array.isArray(config.sources) || config.sources.includes("linkedin");
+    if (!config.enabled || !linkedinEnabled) {
+      log(
+        config.enabled
+          ? "LinkedIn вимкнено в джерелах автопошуку; перевірю знову через 10 хв"
+          : "автопошук вимкнено в налаштуваннях; перевірю знову через 10 хв",
+      );
       await sleep(10 * 60_000);
       continue;
     }
@@ -886,6 +905,158 @@ async function runSession(context) {
   }
 }
 
+async function fetchDouFeedInBrowser(context) {
+  const page = await context.newPage();
+  try {
+    let responseStatus = 0;
+    try {
+      const response = await page.goto(DOU_FEED_URL, {
+        waitUntil: "domcontentloaded",
+        timeout: 60000,
+      });
+      responseStatus = response ? response.status() : 0;
+    } catch (error) {
+      return {
+        ok: false,
+        error: `DOU: не вдалося відкрити RSS (${error.message})`,
+      };
+    }
+
+    // Cloudflare може спершу показати JS-челендж. У справжньому браузері він
+    // зазвичай проходиться сам; чекаємо, поки same-origin fetch віддасть RSS.
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const result = await page
+        .evaluate(async () => {
+          try {
+            const response = await fetch(window.location.href, {
+              credentials: "include",
+              headers: {
+                Accept:
+                  "application/rss+xml,application/xml;q=0.9,*/*;q=0.8",
+              },
+            });
+            return { status: response.status, text: await response.text() };
+          } catch (error) {
+            return { status: 0, text: String(error) };
+          }
+        })
+        .catch(() => ({ status: 0, text: "" }));
+
+      if (result.status === 200 && result.text.includes("<item")) {
+        return { ok: true, xml: result.text };
+      }
+
+      if (attempt === 4 || attempt === 12 || attempt === 20) {
+        await page
+          .reload({ waitUntil: "domcontentloaded", timeout: 60000 })
+          .catch(() => {});
+      }
+      await sleep(1500);
+    }
+
+    await saveDebugDump(page, "dou-feed").catch(() => {});
+    return {
+      ok: false,
+      error: `DOU: RSS не завантажився (HTTP ${responseStatus || "?"}); ймовірно, Cloudflare-челендж. Дамп: /tmp/last-failed-job-dou-feed.html`,
+    };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+async function runDouCycle() {
+  const context = activeBrowserContext;
+  if (!context) return;
+
+  let config;
+  try {
+    config = await api("/api/internal/auto-search/config", {
+      timeoutMs: 20000,
+    });
+  } catch (error) {
+    log(`DOU: застосунок недоступний (${error.message}); пропускаю цикл`);
+    return;
+  }
+
+  const douEnabled =
+    config.enabled &&
+    Array.isArray(config.sources) &&
+    config.sources.includes("dou");
+  if (!douEnabled) {
+    log("DOU: джерело вимкнено; пропускаю");
+    return;
+  }
+  if (!config.ready) {
+    log("DOU: профіль не готовий; пропускаю");
+    return;
+  }
+  if (
+    config.recommendedToday >= config.dailyLimit ||
+    config.analysesToday >= config.analysesDailyLimit
+  ) {
+    log("DOU: денний ліміт вичерпано; пропускаю");
+    return;
+  }
+  if (!(await hasSession(context))) {
+    log("DOU: очікую вхід у LinkedIn (щоб не заважати noVNC); пропускаю");
+    return;
+  }
+
+  const feed = await fetchDouFeedInBrowser(context);
+  if (!feed.ok) {
+    log(feed.error);
+    await api("/api/internal/auto-search/runs", {
+      method: "POST",
+      timeoutMs: 20000,
+      body: {
+        source: "dou",
+        status: "error",
+        message: feed.error,
+        startedAt: new Date().toISOString(),
+        found: 0,
+        analyzed: 0,
+        recommended: 0,
+      },
+    }).catch((error) => {
+      log(`DOU: не вдалося надіслати статус помилки (${error.message})`);
+    });
+    return;
+  }
+
+  log(`DOU: RSS отримано (${feed.xml.length} символів), передаю в застосунок`);
+  try {
+    const result = await api("/api/internal/auto-search/web-feed", {
+      method: "POST",
+      body: { source: "dou", content: feed.xml },
+      timeoutMs: 15 * 60_000,
+    });
+    const summary = result?.results?.[0];
+    log(
+      `DOU: ${result?.skipped || summary?.status || "готово"}${summary?.message ? ` — ${summary.message}` : ""}`,
+    );
+  } catch (error) {
+    log(`DOU: застосунок не обробив фід (${error.message})`);
+  }
+}
+
+function startDouLoop() {
+  if (douLoopStarted) return;
+  douLoopStarted = true;
+  void (async () => {
+    await sleep(DOU_INITIAL_DELAY_SECONDS * 1000);
+    for (;;) {
+      try {
+        await runDouCycle();
+      } catch (error) {
+        log(`DOU: помилка циклу — ${error.stack || error.message}`);
+      }
+      await sleep(
+        DOU_INTERVAL_MINUTES * 60_000 + randomBetween(-120_000, 120_000),
+      );
+    }
+  })();
+}
+
 async function main() {
   log(
     `старт worker'а: app=${APP_URL}, профіль=${PROFILE_DIR}, інтервал=${INTERVAL_MINUTES} хв, пауза між вакансіями ${JOB_PAUSE_MIN_MS / 1000}–${JOB_PAUSE_MAX_MS / 1000} с`,
@@ -895,6 +1066,8 @@ async function main() {
     let context;
     try {
       context = await launchBrowser();
+      activeBrowserContext = context;
+      startDouLoop();
       await runSession(context);
     } catch (error) {
       log(`сесія браузера впала: ${error.stack || error.message}`);
@@ -905,6 +1078,7 @@ async function main() {
       });
       await sleep(30_000);
     } finally {
+      if (activeBrowserContext === context) activeBrowserContext = null;
       if (context) await context.close().catch(() => {});
     }
   }

@@ -1,4 +1,5 @@
 import { buttonClassName } from "@/components/ui/button";
+import { AUTO_SEARCH_SOURCE_LABELS } from "@/lib/auto-search";
 import { cn } from "@/lib/utils";
 import { formatKyivDateTime } from "@/lib/time";
 import { ExternalLink } from "lucide-react";
@@ -50,10 +51,6 @@ const statusBadge: Record<string, { label: string; className: string }> = {
   },
 };
 
-const sourceLabel: Record<string, string> = {
-  linkedin: "LinkedIn",
-};
-
 export function JobLeadList({
   leads,
   showAll,
@@ -67,7 +64,7 @@ export function JobLeadList({
         <p className="text-sm text-muted">
           {showAll
             ? "Ще немає жодної знайденої вакансії."
-            : "Ще немає рекомендованих вакансій. Увімкни автопошук вище — worker почне перевіряти LinkedIn щогодини."}
+            : "Ще немає рекомендованих вакансій. Увімкни автопошук вище — обрані джерела почнуть перевірятися щогодини."}
         </p>
       </div>
     );
@@ -89,7 +86,8 @@ export function JobLeadList({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-[rgb(80_180_190_/_0.16)] px-2.5 py-0.5 text-[11px] font-medium text-ink/80">
-                    {sourceLabel[lead.source] ?? lead.source}
+                    {AUTO_SEARCH_SOURCE_LABELS[lead.source as keyof typeof AUTO_SEARCH_SOURCE_LABELS] ??
+                      lead.source}
                   </span>
                   <span
                     className={cn(

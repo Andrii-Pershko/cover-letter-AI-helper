@@ -2,6 +2,90 @@ import { splitList } from "@/lib/utils";
 
 export const AUTO_SEARCH_SOURCE = "linkedin";
 
+export const AUTO_SEARCH_SOURCES = [
+  "linkedin",
+  "djinni",
+  "dou",
+  "remotive",
+  "weworkremotely",
+] as const;
+
+export type AutoSearchSource = (typeof AUTO_SEARCH_SOURCES)[number];
+
+/** Джерела, які застосунок тягне сам через RSS/API (без браузера). */
+export const WEB_AUTO_SEARCH_SOURCES = [
+  "djinni",
+  "dou",
+  "remotive",
+  "weworkremotely",
+] as const;
+
+export type WebAutoSearchSource = (typeof WEB_AUTO_SEARCH_SOURCES)[number];
+
+export const AUTO_SEARCH_SOURCE_LABELS: Record<AutoSearchSource, string> = {
+  linkedin: "LinkedIn",
+  djinni: "Djinni",
+  dou: "DOU",
+  remotive: "Remotive",
+  weworkremotely: "We Work Remotely",
+};
+
+export const AUTO_SEARCH_DEFAULT_SOURCES = [
+  "linkedin",
+  "djinni",
+  "dou",
+] as const satisfies readonly AutoSearchSource[];
+
+export const AUTO_SEARCH_SOURCE_HOSTS: Record<AutoSearchSource, string[]> = {
+  linkedin: ["linkedin.com"],
+  djinni: ["djinni.co"],
+  dou: ["dou.ua"],
+  remotive: ["remotive.com"],
+  weworkremotely: ["weworkremotely.com"],
+};
+
+export function isAutoSearchSource(value: string): value is AutoSearchSource {
+  return (AUTO_SEARCH_SOURCES as readonly string[]).includes(value);
+}
+
+export function isWebAutoSearchSource(
+  value: string,
+): value is WebAutoSearchSource {
+  return (WEB_AUTO_SEARCH_SOURCES as readonly string[]).includes(value);
+}
+
+/** Розбір збереженого списку джерел. Повертає лише відомі джерела у сталому порядку. */
+export function parseEnabledSources(
+  raw: string | null | undefined,
+): AutoSearchSource[] {
+  const selected = new Set(
+    (raw ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(isAutoSearchSource),
+  );
+  return AUTO_SEARCH_SOURCES.filter((source) => selected.has(source));
+}
+
+export function serializeEnabledSources(sources: Iterable<string>): string {
+  const selected = new Set([...sources].filter(isAutoSearchSource));
+  return AUTO_SEARCH_SOURCES.filter((source) => selected.has(source)).join(",");
+}
+
+export function isUrlAllowedForSource(
+  source: AutoSearchSource,
+  url: string,
+): boolean {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return AUTO_SEARCH_SOURCE_HOSTS[source].some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const DEFAULT_AUTO_SEARCH_MIN_MATCH = 60;
 export const DEFAULT_AUTO_SEARCH_DAILY_LIMIT = 20;
 export const DEFAULT_AUTO_SEARCH_DAILY_ANALYSES_LIMIT = 60;

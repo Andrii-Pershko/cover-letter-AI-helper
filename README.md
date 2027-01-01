@@ -56,9 +56,16 @@ npm run dev
 
 `DATABASE_URL` у `.env` для цього режиму — `localhost:3402` (хостовий порт Postgres). У контейнері app compose підміняє його на хост `db:5432`.
 
-## Автопошук вакансій LinkedIn
+## Автопошук вакансій (LinkedIn, Djinni, DOU, remote-джерела)
 
-Серверний worker `linkedin-worker` раз на годину перевіряє нові вакансії LinkedIn, відправляє їх у застосунок на аналіз і додає в розділ **«Пошук вакансій»** (`/vacancies`) ті, що проходять поріг (типово 60% середнього match). Для кожної рекомендованої вакансії готується cover letter. **Автовідгуку немає**: ти відкриваєш «Лист і відгук», сам подаєшся на LinkedIn і натискаєш «Я подався на вакансію» — вакансія потрапляє в Моніторинг.
+Автопошук підтримує кілька джерел (вибираються чекбоксами на `/vacancies`):
+
+- **LinkedIn** — серверний `linkedin-worker` із власним Chromium; вхід ручний через noVNC, сесія зберігається у volume `linkedin_profile`.
+- **Djinni** — публічний RSS `https://djinni.co/jobs/rss/`.
+- **DOU** — офіційний RSS `https://jobs.dou.ua/vacancies/feeds/?descr=1`. DOU стоїть за Cloudflare і звичайний HTTP-клієнт отримує 403, тому RSS завантажує браузерний `linkedin-worker` (справжній Chromium), а розбирає й аналізує його застосунок. Якщо Cloudflare не пропустить і браузер, у статусі джерела зʼявиться помилка з дампом `/tmp/last-failed-job-dou-feed.html` у контейнері воркера.
+- **Remotive** (`https://remotive.com/api/remote-jobs`) і **We Work Remotely** (`https://weworkremotely.com/remote-jobs.rss`) — опційні англомовні remote-джерела. Типово вимкнені; увімкни, якщо готовий подаватися на англомовні вакансії.
+
+Djinni, Remotive і We Work Remotely тягне сам застосунок (планувальник усередині Next.js через `instrumentation.ts`) раз на годину; додатковий контейнер для них не потрібен. DOU тягне браузерний `linkedin-worker` (незалежний цикл, навіть коли LinkedIn-цикл чекає на вхід). Нові вакансії проходять релевантний префільтр по стеку/заголовку з профілю (щоб не витрачати квоту AI на нерелевантне), дедуплікуються по джерелу й ID, потім аналізуються наявним AI-пайплайном. Рекомендовані (середній match ≥ порогу, типово 60%) показуються в `/vacancies`, для кожної готується cover letter. **Автовідгуку немає**: ти відкриваєш «Лист і відгук», сам подаєшся на сайті вакансії й натискаєш «Я подався на вакансію» — вакансія потрапляє в Моніторинг.
 
 Обмеження за замовчуванням: до **20 рекомендованих** вакансій на добу, до **60 аналізів** на добу (запобіжник для квоти Gemini), перевірка щогодини. Усе редагується на сторінці `/vacancies`. Вхід у LinkedIn — ручний, через noVNC; пароль ніде не зберігається, лише профіль браузера на серверному volume `linkedin_profile`.
 
@@ -72,6 +79,12 @@ INTERNAL_API_TOKEN=встав_довгий_випадковий_рядок
 AUTO_SEARCH_OWNER_EMAIL=
 LINKEDIN_CHECK_INTERVAL_MINUTES=60
 NOVNC_PORT=6080
+# веб-джерела: інтервал і затримка першої перевірки після старту app
+WEB_SEARCH_INTERVAL_MINUTES=60
+WEB_SEARCH_INITIAL_DELAY_SECONDS=20
+# DOU через браузерний worker
+DOU_CHECK_INTERVAL_MINUTES=60
+DOU_INITIAL_DELAY_SECONDS=45
 ```
 
 Production (VPS): CI збирає образ worker'а як тег `ghcr.io/andrii-pershko/cover-letter-ai-helper:linkedin-worker-latest`, `docker compose pull` підтягує його, а `docker compose up -d --force-recreate migrate app linkedin-worker` піднімає разом із застосунком. noVNC слухає лише `127.0.0.1:6080`; для входу прокинь SSH-тунель:
@@ -81,7 +94,7 @@ ssh -L 6080:127.0.0.1:6080 user@server
 # у браузері: http://localhost:6080/vnc.html?autoconnect=1&resize=scale
 ```
 
-Локально worker не запускається автоматично (важкий образ із Chromium): `docker compose --profile linkedin up -d --build linkedin-worker`. Логи: `docker compose logs -f linkedin-worker`. Якщо сесія LinkedIn протухла, у статусі `/vacancies` зʼявиться «Потрібне перелогінення LinkedIn» — відкрий noVNC і увійди знову. Ризик: автоматизація LinkedIn порушує його User Agreement, тож акаунт теоретично можуть обмежити; worker працює в помірному темпі й без автовідгуків.
+Локально worker не запускається автоматично (важкий образ із Chromium): `docker compose --profile linkedin up -d --build linkedin-worker`. Логи LinkedIn-воркера: `docker compose logs -f linkedin-worker`; логи веб-джерел — у логах app: `docker compose logs -f app | grep auto-search-web`. Якщо сесія LinkedIn протухла, у статусі `/vacancies` зʼявиться «Потрібне перелогінення LinkedIn» — відкрий noVNC і увійди знову. Ризик: автоматизація LinkedIn порушує його User Agreement, тож акаунт теоретично можуть обмежити; worker працює в помірному темпі й без автовідгуків.
 
 ## Команди БД
 

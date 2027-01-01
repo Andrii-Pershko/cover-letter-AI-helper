@@ -7,6 +7,7 @@ import {
   parseAutoSearchDailyAnalysesLimit,
   parseAutoSearchDailyLimit,
   parseAutoSearchMinMatch,
+  serializeEnabledSources,
 } from "@/lib/auto-search";
 import { prisma } from "@/lib/db";
 import { getProfile } from "@/lib/profile";
@@ -20,6 +21,13 @@ export async function saveAutoSearchSettings(
   const profile = await getProfile();
 
   const enabled = formData.get("autoSearchEnabled") === "on";
+
+  const sources = serializeEnabledSources(
+    formData.getAll("autoSearchSource").map(String),
+  );
+  if (enabled && !sources) {
+    return { error: "Обери хоча б одне джерело пошуку" };
+  }
 
   const keywords = String(formData.get("autoSearchKeywords") ?? "").trim();
   if (keywords.length > AUTO_SEARCH_KEYWORDS_MAX_LENGTH) {
@@ -56,6 +64,7 @@ export async function saveAutoSearchSettings(
     where: { id: profile.id },
     data: {
       autoSearchEnabled: enabled,
+      autoSearchSources: sources,
       autoSearchKeywords: keywords,
       autoSearchLocation: location,
       autoSearchMinMatch: minMatch,

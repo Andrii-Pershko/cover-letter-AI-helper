@@ -42,6 +42,7 @@ model Profile {
   clMatchThreshold             Int                  @default(80)
   clCharLimit                  Int                  @default(1500)
   autoSearchEnabled            Boolean              @default(false)
+  autoSearchSources            String               @default("linkedin,djinni,dou")
   autoSearchKeywords           String               @default("") @db.Text
   autoSearchLocation           String               @default("")
   autoSearchMinMatch           Int                  @default(60)

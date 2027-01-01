@@ -7,10 +7,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, FormMessage } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/field";
+import {
+  AUTO_SEARCH_SOURCE_LABELS,
+  AUTO_SEARCH_SOURCES,
+} from "@/lib/auto-search";
 import { useActionState } from "react";
 
 type AutoSearchSettings = {
   enabled: boolean;
+  sources: string[];
   keywords: string;
   location: string;
   minMatch: number;
@@ -29,13 +34,14 @@ export function AutoSearchForm({ settings }: { settings: AutoSearchSettings }) {
   return (
     <Card>
       <h2 className="text-xl font-semibold tracking-tight text-ink">
-        Автопошук LinkedIn
+        Автопошук вакансій
       </h2>
       <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">
-        Серверний worker раз на годину переглядає нові вакансії LinkedIn,
-        аналізує їх і додає сюди ті, що проходять поріг. Для кожної
+        Раз на годину сервер перевіряє вибрані джерела, аналізує нові
+        релевантні вакансії й додає сюди ті, що проходять поріг. Для кожної
         рекомендованої вакансії готується cover letter. Автовідгуків немає — ти
-        сам вирішуєш, на що подаватися.
+        сам вирішуєш, на що подаватися. LinkedIn працює через серверний
+        браузер, решта джерел — напряму через RSS/API.
       </p>
 
       <form action={action} className="mt-6 flex flex-col gap-5">
@@ -51,10 +57,36 @@ export function AutoSearchForm({ settings }: { settings: AutoSearchSettings }) {
               Увімкнути автопошук
             </span>
             <span className="mt-0.5 block text-xs leading-5 text-muted">
-              Worker перевірятиме LinkedIn щогодини, поки ця опція увімкнена.
+              Обрані джерела перевірятимуться щогодини, поки ця опція увімкнена.
             </span>
           </span>
         </label>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-sm font-medium text-ink">Джерела</legend>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {AUTO_SEARCH_SOURCES.map((source) => (
+              <label
+                key={source}
+                className="glass-row flex cursor-pointer items-center gap-2.5 rounded-[14px] px-3 py-2.5 text-sm text-ink transition-colors duration-200 hover:bg-white/50"
+              >
+                <input
+                  type="checkbox"
+                  name="autoSearchSource"
+                  value={source}
+                  defaultChecked={settings.sources.includes(source)}
+                  className="size-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span>{AUTO_SEARCH_SOURCE_LABELS[source]}</span>
+              </label>
+            ))}
+          </div>
+          <p className="text-xs leading-5 text-muted">
+            Djinni, DOU, Remotive і We Work Remotely тягнуться напряму із
+            сервера. Remotive та We Work Remotely — англомовні remote-джерела;
+            якщо не хочеш англомовних вакансій, просто вимкни їх.
+          </p>
+        </fieldset>
 
         <div className="grid gap-x-4 gap-y-4 sm:grid-cols-2">
           <Field

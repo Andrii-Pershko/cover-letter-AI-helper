@@ -26,7 +26,7 @@ alwaysApply: true
 - Для Next без контейнера app: `docker compose up db -d` і `npm run dev` з `DATABASE_URL=...@localhost:3402`
 - У контейнері `DATABASE_URL` завжди вказує на хост `db`, навіть якщо в `.env` стоїть localhost
 - Міграції: у production — sidecar Postgres з `docker/apply-migrations.sh`; у dev — `prisma migrate deploy` у `docker/entrypoint.sh`
-- Автопошук: `linkedin-worker` (окремий образ `worker/linkedin`, Chromium + Xvfb + noVNC) спілкується з app через `/api/internal/auto-search/*` з Bearer-токеном `INTERNAL_API_TOKEN`. noVNC публікується лише на `127.0.0.1`; сесія LinkedIn — на volume `linkedin_profile`. CI збирає його образ як `-linkedin-worker:latest`.
+- Автопошук: `linkedin-worker` (окремий образ `worker/linkedin`, Chromium + Xvfb + noVNC) спілкується з app через `/api/internal/auto-search/*` з Bearer-токеном `INTERNAL_API_TOKEN`. noVNC публікується лише на `127.0.0.1`; сесія LinkedIn — на volume `linkedin_profile`. CI збирає його образ як `-linkedin-worker:latest`. Веб-джерела (Djinni, DOU, Remotive, We Work Remotely) тягне планувальник усередині app (`src/instrumentation.ts` → `src/lib/auto-search-web-scheduler.ts`), без окремого контейнера; джерела вибираються в `Profile.autoSearchSources`.
 - Не пінити Prisma 6 і не повертати `url` у `schema.prisma`
 - TypeScript: остання **мовна** гілка (`6.x`), не native TypeScript 7 — `eslint-config-next` його ще не їсть
 - ESLint: остання `9.x`, поки `eslint-config-next` не підтримує ESLint 10

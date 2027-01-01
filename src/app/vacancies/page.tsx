@@ -6,8 +6,11 @@ import {
 import { buttonClassName } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/card";
 import {
+  AUTO_SEARCH_SOURCE_LABELS,
+  AUTO_SEARCH_SOURCES,
   deriveSearchKeywords,
   deriveSearchLocation,
+  parseEnabledSources,
 } from "@/lib/auto-search";
 import { isSearchWorkerStale } from "@/lib/auto-search-server";
 import { prisma } from "@/lib/db";
@@ -27,6 +30,17 @@ const runStatusView: Record<
   auth_required: { title: "Потрібне перелогінення LinkedIn", tone: "yellow" },
   limit_reached: { title: "Денний ліміт досягнуто", tone: "yellow" },
   disabled: { title: "Автопошук вимкнено", tone: "muted" },
+};
+
+const sourceRunStatusView: Record<
+  string,
+  { title: string; tone: "green" | "yellow" | "red" | "muted" }
+> = {
+  ok: { title: "OK", tone: "green" },
+  error: { title: "Помилка", tone: "red" },
+  auth_required: { title: "Потрібен вхід", tone: "yellow" },
+  limit_reached: { title: "Ліміт", tone: "yellow" },
+  disabled: { title: "Вимкнено", tone: "muted" },
 };
 
 const toneClass: Record<string, string> = {
@@ -67,7 +81,7 @@ export default async function VacanciesPage({
     prisma.searchRun.findMany({
       where: { profileId: profile.id },
       orderBy: { startedAt: "desc" },
-      take: 3,
+      take: 30,
     }),
     prisma.jobLead.findMany({
       where: {
@@ -102,6 +116,11 @@ export default async function VacanciesPage({
   ]);
 
   const lastRun = runs[0] ?? null;
+  const latestBySource = new Map<string, (typeof runs)[number]>();
+  for (const run of runs) {
+    if (!latestBySource.has(run.source)) latestBySource.set(run.source, run);
+  }
+  const enabledSources = parseEnabledSources(profile.autoSearchSources);
   const derivedKeywords = deriveSearchKeywords(profile);
   const derivedLocation = deriveSearchLocation(profile);
   const workerIsStale = isSearchWorkerStale(profile, lastRun);
@@ -116,7 +135,7 @@ export default async function VacanciesPage({
     <>
       <PageHeader
         title="Пошук вакансій"
-        description="Автопошук LinkedIn: worker раз на годину дивиться нові вакансії, аналізує їх і додає сюди рекомендовані. Лист готується автоматично, відгук — тільки вручну."
+        description="Автопошук вакансій: LinkedIn через серверний браузер, Djinni та DOU через RSS, плюс опційні remote-джерела. Раз на годину сервер аналізує нові вакансії й додає рекомендовані. Лист готується автоматично, відгук — тільки вручну."
         action={
           <Link
             href={showAll ? "/vacancies" : "/vacancies?all=1"}
@@ -133,6 +152,7 @@ export default async function VacanciesPage({
         <AutoSearchForm
           settings={{
             enabled: profile.autoSearchEnabled,
+            sources: enabledSources,
             keywords: profile.autoSearchKeywords,
             location: profile.autoSearchLocation,
             minMatch: profile.autoSearchMinMatch,
@@ -190,15 +210,70 @@ export default async function VacanciesPage({
               ) : (
                 <p className="mt-4 text-sm leading-6 text-muted">
                   {profile.autoSearchEnabled
-                    ? "Worker ще не виходив на зв’язок. Перевір, що контейнер linkedin-worker запущений."
-                    : "Увімкни автопошук вище, і worker почне перевіряти LinkedIn."}
+                    ? "Ще не було жодного циклу. Веб-джерела стартують у застосунку (перша перевірка за ~20 с після старту, далі щогодини), LinkedIn — у контейнері linkedin-worker."
+                    : "Увімкни автопошук вище, і обрані джерела почнуть перевірятися."}
                 </p>
               )}
 
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {AUTO_SEARCH_SOURCES.map((source) => {
+                  const run = latestBySource.get(source);
+                  const enabled = enabledSources.includes(source);
+                  const view = run
+                    ? (sourceRunStatusView[run.status] ?? {
+                        title: run.status,
+                        tone: "muted" as const,
+                      })
+                    : null;
+                  return (
+                    <div
+                      key={source}
+                      className={cn(
+                        "glass-row flex flex-col gap-1 rounded-[14px] px-3.5 py-2.5",
+                        !enabled && "opacity-60",
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-ink">
+                          {AUTO_SEARCH_SOURCE_LABELS[source]}
+                          {!enabled ? " · вимкнено" : ""}
+                        </span>
+                        {run && view ? (
+                          <span
+                            className={cn(
+                              "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                              toneClass[view.tone],
+                            )}
+                          >
+                            {view.title}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted">
+                            ще не запускалось
+                          </span>
+                        )}
+                      </div>
+                      {run ? (
+                        <span className="text-xs text-muted">
+                          {formatKyivDateTime(run.startedAt)} · знайдено{" "}
+                          {run.found} · проаналізовано {run.analyzed} ·
+                          рекомендовано {run.recommended}
+                        </span>
+                      ) : null}
+                      {run && run.status !== "ok" && run.message ? (
+                        <span className="whitespace-pre-wrap break-words text-xs leading-5 text-muted">
+                          {run.message}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
               {workerIsStale ? (
                 <p className="mt-3 rounded-2xl bg-[rgb(232_180_80_/_0.2)] px-3.5 py-2 text-sm leading-6 text-match-yellow">
-                  Worker не виходив на зв’язок понад 2 години. Перевір
-                  контейнер linkedin-worker на сервері.
+                  Останній цикл був понад 2 години тому. Перевір, що застосунок
+                  працює (веб-джерела) і контейнер linkedin-worker запущений.
                 </p>
               ) : null}
             </div>
