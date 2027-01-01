@@ -163,6 +163,16 @@
 
 html {
   height: 100%;
+  overflow-y: auto;
+  /* Завжди тримаємо місце під вертикальний скролбар, щоб ширина
+     glass-shell не змінювалася при переході між короткими й довгими сторінками. */
+  scrollbar-gutter: stable;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  html {
+    overflow-y: scroll;
+  }
 }
 
 body {
